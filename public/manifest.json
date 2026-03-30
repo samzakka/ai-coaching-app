@@ -1,0 +1,23 @@
+{
+  "name": "Coach OS",
+  "short_name": "Coach OS",
+  "description": "Coach operating system for leads, clients, training, and retention.",
+  "display": "standalone",
+  "start_url": "/",
+  "background_color": "#0b1114",
+  "theme_color": "#ff6b3d",
+  "icons": [
+    {
+      "src": "/icons/icon-192.svg",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.svg",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

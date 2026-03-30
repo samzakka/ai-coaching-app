@@ -43,7 +43,13 @@ export function createApp() {
     }
 
     if (request.method === "GET" && pathname === "/") {
-      return sendHtml(response, 200, renderCoachPage(store.getCoachDashboardData("tenant_fit")));
+      return sendHtml(
+        response,
+        200,
+        renderCoachPage(store.getCoachDashboardData("tenant_fit"), {
+          selectedLeadId: url.searchParams.get("lead") ?? undefined
+        })
+      );
     }
 
     if (request.method === "GET" && pathname === "/api") {

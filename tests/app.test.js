@@ -8,7 +8,8 @@ test("dashboard renders coach OS overview", () => {
   const html = renderCoachPage(store.getCoachDashboardData("tenant_fit"));
 
   assert.match(html, /Northstar Performance/);
-  assert.match(html, /Priority queue/);
+  assert.match(html, /Sales workspace/);
+  assert.match(html, /Update lead status/);
   assert.match(html, /Client portal demo/);
 });
 
@@ -38,6 +39,33 @@ test("lead intake creates a scored lead", () => {
 
   assert.equal(result.score.temperature, "hot");
   assert.match(result.score.suggestedNextActions[0], /Book or confirm a sales call/);
+});
+
+test("sales workspace exposes lead summaries and workflow fields", () => {
+  const store = createStore();
+  const leads = store.getSalesWorkspace("tenant_fit");
+  const alicia = leads.find((lead) => lead.id === "lead_1");
+  const priya = leads.find((lead) => lead.id === "lead_3");
+
+  assert.equal(alicia?.salesStatus, "needs_reply");
+  assert.match(alicia?.latestSummary ?? "", /schedule/i);
+  assert.equal(alicia?.channel, "instagram");
+  assert.equal(priya?.source, "landing_page");
+  assert.equal(priya?.salesStatus, "new");
+});
+
+test("lead status updates sync with the sales workspace", () => {
+  const store = createStore();
+  const result = store.updateLeadStatus({
+    tenantId: "tenant_fit",
+    leadId: "lead_2",
+    status: "qualified"
+  });
+
+  const updated = store.getSalesWorkspace("tenant_fit").find((lead) => lead.id === "lead_2");
+
+  assert.equal(result.lead.salesStatus, "qualified");
+  assert.equal(updated?.salesStatus, "qualified");
 });
 
 test("messages require coach approval before sending", () => {

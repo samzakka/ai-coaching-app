@@ -72,6 +72,17 @@ export async function handleApiRequest({ request, response, pathname, store }) {
       });
     }
 
+    const leadStatusMatch = pathname.match(/^\/leads\/([^/]+)\/status$/);
+    if (leadStatusMatch) {
+      return sendJson(response, 200, {
+        status: "ok",
+        data: store.updateLeadStatus({
+          ...payload,
+          leadId: leadStatusMatch[1]
+        })
+      });
+    }
+
     if (pathname === "/ai/lead-score") {
       const lead = payload.lead ?? store.getContact(payload.leadId);
       return sendJson(response, 200, {

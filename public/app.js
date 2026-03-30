@@ -106,6 +106,57 @@ function registerSummaryTabs() {
   });
 }
 
+function registerLeadWorkspace() {
+  const containers = document.querySelectorAll("[data-lead-workspace='true']");
+
+  containers.forEach((container) => {
+    const tabs = [...container.querySelectorAll("[data-lead-target]")];
+    const panels = [...container.querySelectorAll("[data-lead-panel]")];
+
+    if (!tabs.length || !panels.length) {
+      return;
+    }
+
+    function setSelectedLead(leadId) {
+      const url = new URL(window.location.href);
+      url.searchParams.set("lead", leadId);
+      window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
+    }
+
+    function activateLead(leadId, updateUrl = true) {
+      tabs.forEach((tab) => {
+        const isActive = tab.dataset.leadTarget === leadId;
+        tab.classList.toggle("is-active", isActive);
+        tab.setAttribute("aria-selected", String(isActive));
+      });
+
+      panels.forEach((panel) => {
+        const isActive = panel.dataset.leadPanel === leadId;
+        panel.classList.toggle("is-active", isActive);
+        panel.hidden = !isActive;
+      });
+
+      if (updateUrl) {
+        setSelectedLead(leadId);
+      }
+    }
+
+    tabs.forEach((tab) => {
+      tab.addEventListener("click", () => activateLead(tab.dataset.leadTarget));
+    });
+
+    const urlLead = new URL(window.location.href).searchParams.get("lead");
+    const initialLead =
+      tabs.find((tab) => tab.dataset.leadTarget === urlLead)?.dataset.leadTarget ??
+      tabs.find((tab) => tab.classList.contains("is-active"))?.dataset.leadTarget ??
+      tabs[0]?.dataset.leadTarget;
+
+    if (initialLead) {
+      activateLead(initialLead, false);
+    }
+  });
+}
+
 async function registerServiceWorker() {
   if (!("serviceWorker" in navigator)) {
     return;
@@ -135,5 +186,6 @@ async function registerServiceWorker() {
 window.addEventListener("DOMContentLoaded", () => {
   registerForms();
   registerSummaryTabs();
+  registerLeadWorkspace();
   registerServiceWorker();
 });

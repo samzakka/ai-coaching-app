@@ -1,5 +1,7 @@
 import { escapeHtml, formatDateTime, titleCase } from "../lib/utils.js";
 
+const salesStatuses = ["new", "needs_reply", "contacted", "follow_up_due", "qualified", "won", "lost"];
+
 function shell({ title, body, tenant, pageClass = "" }) {
   const brand = tenant?.brandColor ?? "#ff6b3d";
 
@@ -57,26 +59,172 @@ function queueCard(item) {
   </article>`;
 }
 
-function leadCard(lead) {
-  return `<article class="lead-card">
-    <div class="card-topline">
-      <span class="pill temp-${escapeHtml(lead.score.temperature)}">${escapeHtml(lead.score.temperature)}</span>
-      <span class="muted">${Math.round(lead.score.confidence * 100)}% confidence</span>
+function renderSalesLeadListItem(lead, isActive) {
+  const lastActivityLabel = lead.lastActivityAt ? formatDateTime(lead.lastActivityAt) : "No activity yet";
+
+  return `<button
+    type="button"
+    class="sales-lead-item${isActive ? " is-active" : ""}"
+    role="tab"
+    aria-selected="${String(isActive)}"
+    aria-controls="sales-panel-${escapeHtml(lead.id)}"
+    data-lead-target="${escapeHtml(lead.id)}"
+  >
+    <div class="sales-lead-row">
+      <h3>${escapeHtml(lead.name)}</h3>
+      <span class="pill status-pill status-${escapeHtml(lead.salesStatus)}">${escapeHtml(titleCase(lead.salesStatus))}</span>
     </div>
-    <h3>${escapeHtml(lead.name)}</h3>
-    <p>${escapeHtml(lead.goal)}</p>
-    <div class="info-block">
-      <strong>Likely objections</strong>
-      <p>${escapeHtml(lead.brief.likelyObjections.join(", "))}</p>
+    <div class="sales-lead-meta">
+      <span>${escapeHtml(titleCase(lead.source))}</span>
+      <span>${escapeHtml(lastActivityLabel)}</span>
     </div>
-    <div class="info-block">
-      <strong>Close strategy</strong>
-      <p>${escapeHtml(lead.brief.closeStrategy)}</p>
-    </div>
-    <ul class="mini-list">
-      ${lead.score.reasons.map((reason) => `<li>${escapeHtml(reason)}</li>`).join("")}
-    </ul>
+    <p class="sales-lead-snippet">${escapeHtml(lead.latestSummary)}</p>
+  </button>`;
+}
+
+function renderSalesMessage(message) {
+  return `<article class="sales-thread-item ${escapeHtml(message.direction)}">
+    <p>${escapeHtml(message.body)}</p>
+    <small>${escapeHtml(formatDateTime(message.createdAt))}</small>
   </article>`;
+}
+
+function renderSalesNote(note) {
+  return `<article class="sales-note-item">
+    <p>${escapeHtml(note.summary)}</p>
+    <small>${escapeHtml(formatDateTime(note.createdAt))}</small>
+  </article>`;
+}
+
+function renderSalesDetailPanel(lead, isActive) {
+  return `<article
+    class="sales-detail-panel${isActive ? " is-active" : ""}"
+    id="sales-panel-${escapeHtml(lead.id)}"
+    role="tabpanel"
+    data-lead-panel="${escapeHtml(lead.id)}"
+    ${isActive ? "" : "hidden"}
+  >
+    <div class="card-topline">
+      <span class="pill status-pill status-${escapeHtml(lead.salesStatus)}">${escapeHtml(titleCase(lead.salesStatus))}</span>
+      <span class="pill temp-${escapeHtml(lead.score.temperature)}">${escapeHtml(lead.score.temperature)}</span>
+      <span class="muted">${escapeHtml(titleCase(lead.source))} • ${escapeHtml(titleCase(lead.channel))}</span>
+    </div>
+    <div class="sales-detail-header">
+      <div>
+        <h3>${escapeHtml(lead.name)}</h3>
+        <p>${escapeHtml(lead.brief.summary)}</p>
+      </div>
+      <p class="sales-detail-confidence muted">${Math.round(lead.score.confidence * 100)}% confidence</p>
+    </div>
+
+    <div class="sales-detail-grid">
+      <div class="sales-info-card">
+        <strong>Goal</strong>
+        <p>${escapeHtml(lead.goal)}</p>
+      </div>
+      <div class="sales-info-card">
+        <strong>Last message</strong>
+        <p>${escapeHtml(lead.latestMessage?.body ?? "No messages yet. Start with a short reply that confirms the next step.")}</p>
+      </div>
+      <div class="sales-info-card">
+        <strong>Likely objections</strong>
+        <p>${escapeHtml(lead.brief.likelyObjections.join(", "))}</p>
+      </div>
+      <div class="sales-info-card">
+        <strong>Recommended next step</strong>
+        <p>${escapeHtml(lead.score.suggestedNextActions[0] ?? lead.brief.suggestedFollowUp)}</p>
+      </div>
+    </div>
+
+    <div class="sales-actions">
+      <article class="sales-action-card">
+        <h4>Update lead status</h4>
+        <form class="stack-form compact" data-api-form="true" data-success="Lead status updated.">
+          <input type="hidden" name="tenantId" value="tenant_fit" />
+          <input type="hidden" name="leadId" value="${escapeHtml(lead.id)}" />
+          <label>Status
+            <select name="status">
+              ${salesStatuses
+                .map(
+                  (status) =>
+                    `<option value="${escapeHtml(status)}"${lead.salesStatus === status ? " selected" : ""}>${escapeHtml(titleCase(status))}</option>`
+                )
+                .join("")}
+            </select>
+          </label>
+          <button type="submit" formaction="/leads/${escapeHtml(lead.id)}/status" formmethod="post">Save status</button>
+        </form>
+      </article>
+
+      <article class="sales-action-card">
+        <h4>Add note</h4>
+        <form class="stack-form compact" data-api-form="true" data-success="Lead note saved.">
+          <input type="hidden" name="tenantId" value="tenant_fit" />
+          <input type="hidden" name="leadId" value="${escapeHtml(lead.id)}" />
+          <label>Coach note
+            <textarea name="summary" rows="4">Discussed ${escapeHtml(lead.name.split(" ")[0])}'s goal and clarified the main blocker before the next follow-up.</textarea>
+          </label>
+          <button type="submit" formaction="/ingest/call-note" formmethod="post">Save note</button>
+        </form>
+      </article>
+
+      <article class="sales-action-card">
+        <h4>Send response</h4>
+        <form class="stack-form compact" data-api-form="true" data-success="Response sent.">
+          <input type="hidden" name="tenantId" value="tenant_fit" />
+          <input type="hidden" name="personId" value="${escapeHtml(lead.id)}" />
+          <input type="hidden" name="channel" value="${escapeHtml(lead.channel)}" />
+          <input type="hidden" name="approved" value="true" />
+          <label>Reply
+            <textarea name="body" rows="4">${escapeHtml(lead.brief.suggestedFollowUp)}</textarea>
+          </label>
+          <button type="submit" formaction="/messages/send" formmethod="post">Send reply</button>
+        </form>
+      </article>
+    </div>
+
+    <div class="sales-history">
+      <section class="sales-history-card">
+        <div class="sales-history-heading">
+          <h4>Recent messages</h4>
+          <p class="muted">${lead.messages.length} saved</p>
+        </div>
+        <div class="sales-thread-list">
+          ${lead.messages.length ? lead.messages.slice(0, 4).map(renderSalesMessage).join("") : `<p class="muted">No messages yet.</p>`}
+        </div>
+      </section>
+
+      <section class="sales-history-card">
+        <div class="sales-history-heading">
+          <h4>Coach notes</h4>
+          <p class="muted">${lead.notes.length} saved</p>
+        </div>
+        <div class="sales-note-list">
+          ${lead.notes.length ? lead.notes.slice(0, 4).map(renderSalesNote).join("") : `<p class="muted">No notes yet.</p>`}
+        </div>
+      </section>
+    </div>
+  </article>`;
+}
+
+function renderSalesWorkspace(leads, selectedLeadId) {
+  const activeLeadId = leads.some((lead) => lead.id === selectedLeadId) ? selectedLeadId : leads[0]?.id;
+
+  if (!activeLeadId) {
+    return `<div class="sales-empty-state">
+      <h3>No leads yet</h3>
+      <p class="muted">Use the intake form above to create your first lead.</p>
+    </div>`;
+  }
+
+  return `<div class="sales-workspace" data-lead-workspace="true">
+    <div class="sales-lead-list" role="tablist" aria-label="Sales lead list">
+      ${leads.map((lead) => renderSalesLeadListItem(lead, lead.id === activeLeadId)).join("")}
+    </div>
+    <div class="sales-detail-list">
+      ${leads.map((lead) => renderSalesDetailPanel(lead, lead.id === activeLeadId)).join("")}
+    </div>
+  </div>`;
 }
 
 function clientCard(client) {
@@ -126,8 +274,10 @@ function renewalCard(renewal) {
   </article>`;
 }
 
-export function renderCoachPage(data) {
-  const { tenant, coach, queue, leads, clients, contentIdeas, renewals, summaries, workouts } = data;
+export function renderCoachPage(data, options = {}) {
+  const { tenant, coach, clients, contentIdeas, renewals, summaries, workouts } = data;
+  const salesWorkspace = data.salesWorkspace ?? data.leads ?? [];
+  const selectedLeadId = options.selectedLeadId;
 
   return shell({
     title: `${tenant.name} Coach OS`,
@@ -193,6 +343,7 @@ export function renderCoachPage(data) {
             <label>Source
               <select name="source">
                 <option value="instagram">Instagram</option>
+                <option value="landing_page">Landing page</option>
                 <option value="website">Website</option>
                 <option value="email">Email</option>
               </select>
@@ -230,25 +381,12 @@ export function renderCoachPage(data) {
       <section class="panel">
         <div class="section-heading">
           <div>
-            <p class="eyebrow">Next best action</p>
-            <h2>Priority queue</h2>
+            <p class="eyebrow">Sales</p>
+            <h2>Sales workspace</h2>
           </div>
+          <p class="muted">${salesWorkspace.length} leads</p>
         </div>
-        <div class="card-grid">
-          ${queue.map(queueCard).join("")}
-        </div>
-      </section>
-
-      <section class="panel">
-        <div class="section-heading">
-          <div>
-            <p class="eyebrow">Sales coach</p>
-            <h2>Lead intelligence</h2>
-          </div>
-        </div>
-        <div class="card-grid">
-          ${leads.map(leadCard).join("")}
-        </div>
+        ${renderSalesWorkspace(salesWorkspace, selectedLeadId)}
       </section>
 
       <section class="panel two-column">
@@ -456,6 +594,7 @@ export function renderApiPage() {
           <li>POST /ingest/lead-form</li>
           <li>POST /ingest/message</li>
           <li>POST /ingest/call-note</li>
+          <li>POST /leads/:id/status</li>
           <li>GET /queue</li>
           <li>POST /messages/send</li>
           <li>POST /ai/lead-score</li>

@@ -9,10 +9,50 @@ import {
 } from "./ai.js";
 import { createId, formatShortDate, sortByDateDescending } from "./utils.js";
 
+const leadStatusPriority = {
+  needs_reply: 0,
+  new: 1,
+  contacted: 2,
+  follow_up_due: 3,
+  qualified: 4,
+  won: 5,
+  lost: 6
+};
+
+const validLeadStatuses = new Set(Object.keys(leadStatusPriority));
+
 function iso(daysOffset = 0) {
   const value = new Date();
   value.setDate(value.getDate() + daysOffset);
   return value.toISOString();
+}
+
+function getLeadStatusRank(status) {
+  return leadStatusPriority[status] ?? Number.MAX_SAFE_INTEGER;
+}
+
+function mapLeadStatusToConversationStatus(status) {
+  if (status === "needs_reply") {
+    return "needs_reply";
+  }
+
+  if (status === "follow_up_due") {
+    return "follow_up_due";
+  }
+
+  if (status === "new") {
+    return "new";
+  }
+
+  if (status === "lost") {
+    return "closed_lost";
+  }
+
+  return "waiting";
+}
+
+function defaultChannelForSource(source) {
+  return source === "instagram" ? "instagram" : "email";
 }
 
 function createSeedData() {
@@ -52,6 +92,7 @@ function createSeedData() {
         id: "lead_1",
         tenantId: "tenant_fit",
         lifecycleStage: "lead",
+        salesStatus: "needs_reply",
         name: "Alicia Reed",
         email: "alicia@example.com",
         phone: "555-0101",
@@ -64,12 +105,26 @@ function createSeedData() {
         id: "lead_2",
         tenantId: "tenant_fit",
         lifecycleStage: "lead",
+        salesStatus: "contacted",
         name: "Marcus Hill",
         email: "marcus@example.com",
         phone: "555-0102",
         source: "website",
         goal: "Build muscle and stay consistent after falling off multiple times",
         tags: ["muscle_gain", "consistency"],
+        ownerCoachId: "coach_1"
+      },
+      {
+        id: "lead_3",
+        tenantId: "tenant_fit",
+        lifecycleStage: "lead",
+        salesStatus: "new",
+        name: "Priya Bennett",
+        email: "priya@example.com",
+        phone: "555-0103",
+        source: "landing_page",
+        goal: "Lose weight without bouncing between strict plans and inconsistent weeks",
+        tags: ["fat_loss", "landing_page"],
         ownerCoachId: "coach_1"
       },
       {
@@ -100,6 +155,7 @@ function createSeedData() {
         id: "lead_other_tenant",
         tenantId: "tenant_demo",
         lifecycleStage: "lead",
+        salesStatus: "needs_reply",
         name: "Taylor West",
         email: "taylor@example.com",
         phone: "555-0901",
@@ -133,6 +189,18 @@ function createSeedData() {
           blockers: "I have started programs before and fallen off.",
           support: "A coach would help me stay accountable."
         }
+      },
+      {
+        id: "form_3",
+        tenantId: "tenant_fit",
+        leadId: "lead_3",
+        createdAt: iso(-1),
+        answers: {
+          primaryGoal: "lose weight and build routines I can sustain",
+          urgency: "I want a fresh start this month.",
+          blockers: "I always go too hard, burn out, and then stop.",
+          support: "I need a practical plan and regular check-ins."
+        }
       }
     ],
     conversations: [
@@ -150,6 +218,14 @@ function createSeedData() {
         personId: "lead_2",
         channel: "email",
         status: "follow_up_due",
+        category: "sales"
+      },
+      {
+        id: "conv_5",
+        tenantId: "tenant_fit",
+        personId: "lead_3",
+        channel: "email",
+        status: "new",
         category: "sales"
       },
       {
@@ -398,22 +474,38 @@ export function createStore(seed = createSeedData()) {
     return state.conversations.filter((conversation) => conversation.tenantId === tenantId);
   }
 
+  function getLeadConversation(leadId) {
+    return state.conversations.find((conversation) => conversation.personId === leadId);
+  }
+
+  function getLeadMessages(leadId) {
+    const conversationIds = state.conversations
+      .filter((conversation) => conversation.personId === leadId)
+      .map((conversation) => conversation.id);
+
+    return sortByDateDescending(
+      state.messages.filter((message) => conversationIds.includes(message.conversationId)),
+      (message) => message.createdAt
+    );
+  }
+
+  function getLeadNotes(leadId) {
+    return sortByDateDescending(
+      state.callNotes.filter((note) => note.leadId === leadId),
+      (note) => note.createdAt
+    );
+  }
+
   function getLeadScore(contact) {
     const form = state.leadForms.find((entry) => entry.leadId === contact.id);
-    const conversationIds = state.conversations
-      .filter((conversation) => conversation.personId === contact.id)
-      .map((conversation) => conversation.id);
-    const messages = state.messages.filter((message) => conversationIds.includes(message.conversationId));
+    const messages = getLeadMessages(contact.id);
     return scoreLead({ lead: contact, form, messages });
   }
 
   function getSalesBrief(contact) {
     const form = state.leadForms.find((entry) => entry.leadId === contact.id);
-    const conversationIds = state.conversations
-      .filter((conversation) => conversation.personId === contact.id)
-      .map((conversation) => conversation.id);
-    const messages = state.messages.filter((message) => conversationIds.includes(message.conversationId));
-    const callNotes = state.callNotes.filter((note) => note.leadId === contact.id);
+    const messages = getLeadMessages(contact.id);
+    const callNotes = getLeadNotes(contact.id);
     return generateSalesBrief({ lead: contact, form, messages, callNotes });
   }
 
@@ -481,6 +573,7 @@ export function createStore(seed = createSeedData()) {
         id: leadId,
         tenantId,
         lifecycleStage: "lead",
+        salesStatus: payload.initialMessage ? "needs_reply" : "new",
         name: payload.name,
         email: payload.email,
         phone: payload.phone ?? "",
@@ -505,8 +598,8 @@ export function createStore(seed = createSeedData()) {
         id: conversationId,
         tenantId,
         personId: leadId,
-        channel: payload.source === "instagram" ? "instagram" : "email",
-        status: "needs_reply",
+        channel: defaultChannelForSource(payload.source),
+        status: payload.initialMessage ? "needs_reply" : "new",
         category: "sales"
       };
 
@@ -562,6 +655,10 @@ export function createStore(seed = createSeedData()) {
       state.messages.push(message);
       conversation.status = message.direction === "inbound" ? "needs_reply" : "waiting";
 
+      if (contact.lifecycleStage === "lead" && message.direction === "inbound") {
+        contact.salesStatus = "needs_reply";
+      }
+
       return { message, conversation };
     },
     ingestCallNote(payload) {
@@ -583,9 +680,30 @@ export function createStore(seed = createSeedData()) {
         salesBrief: getSalesBrief(getContact(payload.leadId))
       };
     },
+    updateLeadStatus(payload) {
+      const tenantId = payload.tenantId ?? "tenant_fit";
+      const lead = ensureContact(payload.leadId, tenantId);
+
+      if (lead.lifecycleStage !== "lead") {
+        throw new Error("Only leads can be updated in the sales workspace.");
+      }
+
+      if (!validLeadStatuses.has(payload.status)) {
+        throw new Error("Lead status is not supported.");
+      }
+
+      lead.salesStatus = payload.status;
+
+      const conversation = getLeadConversation(payload.leadId);
+      if (conversation) {
+        conversation.status = mapLeadStatusToConversationStatus(payload.status);
+      }
+
+      return { lead, conversation };
+    },
     sendMessage(payload) {
       const tenantId = payload.tenantId ?? "tenant_fit";
-      ensureContact(payload.personId, tenantId);
+      const contact = ensureContact(payload.personId, tenantId);
 
       if (!payload.approved) {
         throw new Error("Messages must be approved by the coach before sending.");
@@ -600,6 +718,11 @@ export function createStore(seed = createSeedData()) {
       });
 
       result.conversation.status = "waiting";
+
+      if (contact.lifecycleStage === "lead") {
+        contact.salesStatus = payload.status ?? "contacted";
+      }
+
       return result;
     },
     createWorkout(payload) {
@@ -727,6 +850,52 @@ export function createStore(seed = createSeedData()) {
           return order[left.score.temperature] - order[right.score.temperature];
         });
     },
+    getSalesWorkspace(tenantId = "tenant_fit") {
+      return listContacts(tenantId)
+        .filter((contact) => contact.lifecycleStage === "lead")
+        .map((lead) => {
+          const score = getLeadScore(lead);
+          const brief = getSalesBrief(lead);
+          const messages = getLeadMessages(lead.id);
+          const notes = getLeadNotes(lead.id);
+          const conversation = getLeadConversation(lead.id);
+          const latestMessage = messages[0] ?? null;
+          const latestNote = notes[0] ?? null;
+          const lastActivityAt = latestMessage?.createdAt ?? latestNote?.createdAt ?? null;
+          const latestSummary = latestMessage?.body ?? latestNote?.summary ?? brief.summary;
+
+          return {
+            ...lead,
+            salesStatus: lead.salesStatus ?? "new",
+            channel: conversation?.channel ?? defaultChannelForSource(lead.source),
+            conversation,
+            latestMessage,
+            latestNote,
+            lastActivityAt,
+            latestSummary,
+            score,
+            brief,
+            messages,
+            notes
+          };
+        })
+        .sort((left, right) => {
+          const statusDelta = getLeadStatusRank(left.salesStatus) - getLeadStatusRank(right.salesStatus);
+          if (statusDelta !== 0) {
+            return statusDelta;
+          }
+
+          const temperatureOrder = { hot: 0, warm: 1, cold: 2 };
+          const temperatureDelta = temperatureOrder[left.score.temperature] - temperatureOrder[right.score.temperature];
+          if (temperatureDelta !== 0) {
+            return temperatureDelta;
+          }
+
+          const leftTime = left.lastActivityAt ? new Date(left.lastActivityAt).getTime() : 0;
+          const rightTime = right.lastActivityAt ? new Date(right.lastActivityAt).getTime() : 0;
+          return rightTime - leftTime;
+        });
+    },
     getContentIdeas(tenantId = "tenant_fit") {
       const contacts = listContacts(tenantId).filter((contact) => contact.lifecycleStage === "lead");
       const messages = listMessages(tenantId);
@@ -776,6 +945,7 @@ export function createStore(seed = createSeedData()) {
         coach: getCoach(tenantId),
         queue: this.getQueue(tenantId),
         leads: this.getLeadIntelligence(tenantId),
+        salesWorkspace: this.getSalesWorkspace(tenantId),
         contentIdeas: this.getContentIdeas(tenantId),
         renewals: this.getRenewals(tenantId),
         clients: this.getClientInsights(tenantId),
